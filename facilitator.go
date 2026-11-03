@@ -65,7 +65,8 @@ func (f *facilitator) post(ctx context.Context, url string, body []byte) ([]byte
 
 // do sends one request. A non-2xx status is an error, except that a JSON body
 // is returned to the caller when judgeErrorBody is set: verify and settle
-// report invalid payments with 4xx statuses.
+// report invalid payments with 4xx statuses. A 5xx never is a verdict: the
+// outcome is unknown.
 func (f *facilitator) do(ctx context.Context, method, url string, body []byte, judgeErrorBody bool) ([]byte, error) {
 	// #nosec G704 -- the facilitator URL is operator configuration, never request input
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
@@ -92,7 +93,7 @@ func (f *facilitator) do(ctx context.Context, method, url string, body []byte, j
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode/100 != 2 && (!judgeErrorBody || !json.Valid(data)) {
+	if resp.StatusCode/100 != 2 && (!judgeErrorBody || resp.StatusCode/100 != 4 || !json.Valid(data)) {
 		return nil, fmt.Errorf("facilitator returned HTTP %d", resp.StatusCode)
 	}
 	return data, nil

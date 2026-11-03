@@ -86,3 +86,31 @@ func TestReplayGuardIgnoresEncoding(t *testing.T) {
 		})
 	}
 }
+
+func TestFacilitator5xxJSONIsNotAVerdict(t *testing.T) {
+	for _, mode := range []string{settleAfter, settleBefore} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFakeFacilitator(t)
+			f.settleResp, f.settleCode = `{"success":false,"errorReason":"upstream_down"}`, 503
+			c := baseConfig(f)
+			c.Settlement = mode
+			p := newTestPlugin(t, c, okUpstream("ok"))
+			hdr := map[string]string{headerSignature: payHeader(t, usdcAccept())}
+			rec := do(p, "GET", "http://api.test/premium/x", hdr)
+			if rec.Code != 500 {
+				t.Fatalf("settle 503: status %d", rec.Code)
+			}
+			contains(t, rec.Body.String(), reasonUnexpectedSettle)
+			if rec = do(p, "GET", "http://api.test/premium/x", hdr); rec.Code != 402 {
+				t.Fatalf("retry status %d, guard must stay claimed", rec.Code)
+			}
+		})
+	}
+	f := newFakeFacilitator(t)
+	f.verifyResp, f.verifyCode = `{"isValid":false,"invalidReason":"x"}`, 503
+	p := newTestPlugin(t, baseConfig(f), okUpstream("ok"))
+	rec := do(p, "GET", "http://api.test/premium/x", map[string]string{headerSignature: payHeader(t, usdcAccept())})
+	if rec.Code != 500 {
+		t.Fatalf("verify 503: status %d", rec.Code)
+	}
+}
