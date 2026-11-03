@@ -35,9 +35,10 @@ func newReplayGuard(now func() time.Time) *replayGuard {
 	return g
 }
 
-// guardKey derives the dedup key from the raw PAYMENT-SIGNATURE value.
-func guardKey(sig string) string {
-	sum := sha256.Sum256([]byte(sig))
+// guardKey derives the dedup key from the decoded payment payload, so every
+// base64 spelling of one authorization maps to one key.
+func guardKey(payload []byte) string {
+	sum := sha256.Sum256(payload)
 	return string(sum[:])
 }
 

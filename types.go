@@ -31,6 +31,7 @@ const (
 	reasonUnexpectedSettle    = "unexpected_settle_error"
 	reasonReplay              = "payment_already_used"
 	reasonUpgrade             = "upgrade_not_supported"
+	reasonSettlementPending   = "settlement_pending"
 )
 
 var errBadBase64 = errors.New("payment header is not valid base64")
@@ -71,6 +72,11 @@ func (v *facilitatorVerdict) reason(fallback string) string {
 		}
 	}
 	return fallback
+}
+
+// pending reports a settlement that was broadcast but is not final yet.
+func (v *facilitatorVerdict) pending() bool {
+	return !v.Success && v.ErrorReason == reasonSettlementPending
 }
 
 // decodePayload base64-decodes a PAYMENT-SIGNATURE value and parses it.

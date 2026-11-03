@@ -1,0 +1,88 @@
+package traefikx402
+
+import (
+	"encoding/base64"
+	"net/http"
+	"sync/atomic"
+	"testing"
+)
+
+const settleOK = `{"success":true,"transaction":"0x1","network":"eip155:84532"}`
+
+func TestUnknownSettlementKeepsReplayGuard(t *testing.T) {
+	pending := `{"success":false,"errorReason":"settlement_pending","transaction":"0xabc","network":"eip155:84532"}`
+	tests := []struct {
+		name         string
+		mode         string
+		settle       string
+		code         int
+		wantFirst    int
+		wantUpstream int32
+		wantRetry    int
+	}{
+		{"after/pending", settleAfter, pending, 200, 402, 1, 402},
+		{"after/transport error", settleAfter, `oops`, 502, 500, 1, 402},
+		{"before/pending", settleBefore, pending, 200, 402, 0, 402},
+		{"before/transport error", settleBefore, `oops`, 502, 500, 0, 402},
+		{"after/definite failure", settleAfter, `{"success":false,"errorReason":"insufficient_funds"}`, 200, 402, 2, 200},
+		{"before/definite failure", settleBefore, `{"success":false,"errorReason":"insufficient_funds"}`, 200, 402, 1, 200},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeFacilitator(t)
+			f.settleResp, f.settleCode = tc.settle, tc.code
+			c := baseConfig(f)
+			c.Settlement = tc.mode
+			var calls int32
+			p := newTestPlugin(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				atomic.AddInt32(&calls, 1)
+				_, _ = w.Write([]byte("ok"))
+			}))
+			hdr := map[string]string{headerSignature: payHeader(t, usdcAccept())}
+			if rec := do(p, "GET", "http://api.test/premium/x", hdr); rec.Code != tc.wantFirst {
+				t.Fatalf("first status %d, want %d", rec.Code, tc.wantFirst)
+			}
+			f.mu.Lock()
+			f.settleResp, f.settleCode = settleOK, 200
+			f.mu.Unlock()
+			rec := do(p, "GET", "http://api.test/premium/x", hdr)
+			if rec.Code != tc.wantRetry {
+				t.Fatalf("retry status %d, want %d", rec.Code, tc.wantRetry)
+			}
+			if tc.wantRetry == 402 {
+				contains(t, rec.Body.String(), reasonReplay)
+			}
+			if got := atomic.LoadInt32(&calls); got != tc.wantUpstream {
+				t.Fatalf("upstream ran %d times", got)
+			}
+		})
+	}
+}
+
+func TestReplayGuardIgnoresEncoding(t *testing.T) {
+	f := newFakeFacilitator(t)
+	p := newTestPlugin(t, baseConfig(f), okUpstream("ok"))
+	sig := payHeader(t, usdcAccept())
+	raw, err := base64.StdEncoding.DecodeString(sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	variants := map[string]string{
+		"raw std":      base64.RawStdEncoding.EncodeToString(raw),
+		"url":          base64.URLEncoding.EncodeToString(raw),
+		"raw url":      base64.RawURLEncoding.EncodeToString(raw),
+		"padded space": " " + sig + " ",
+	}
+	if rec := do(p, "GET", "http://api.test/premium/x", map[string]string{headerSignature: sig}); rec.Code != 200 {
+		t.Fatalf("first: %d", rec.Code)
+	}
+	for name, v := range variants {
+		t.Run(name, func(t *testing.T) {
+			rec := do(p, "GET", "http://api.test/premium/x", map[string]string{headerSignature: v})
+			if rec.Code != 402 {
+				t.Fatalf("re-encoded replay got %d", rec.Code)
+			}
+			contains(t, rec.Body.String(), reasonReplay)
+		})
+	}
+}

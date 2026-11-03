@@ -253,8 +253,8 @@ func TestReplayGuardExpiryAndCapacity(t *testing.T) {
 }
 
 func TestGuardKeyDeterministic(t *testing.T) {
-	first, again := guardKey("a"), guardKey("a")
-	if first != again || first == guardKey("b") || len(first) != 32 {
+	first, again := guardKey([]byte("a")), guardKey([]byte("a"))
+	if first != again || first == guardKey([]byte("b")) || len(first) != 32 {
 		t.Fatal("guardKey misbehaves")
 	}
 }

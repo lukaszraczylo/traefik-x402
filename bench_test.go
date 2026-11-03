@@ -81,7 +81,7 @@ func BenchmarkReplayGuardClaim(b *testing.B) {
 	g := newReplayGuard(time.Now)
 	keys := make([]string, 1024)
 	for i := range keys {
-		keys[i] = guardKey(strconv.Itoa(i))
+		keys[i] = guardKey([]byte(strconv.Itoa(i)))
 	}
 	b.ReportAllocs()
 	b.ResetTimer()

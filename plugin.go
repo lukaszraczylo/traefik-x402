@@ -226,7 +226,7 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	key := ""
 	if p.guard != nil {
-		key = guardKey(sig)
+		key = guardKey(raw)
 		if !p.guard.claim(key, time.Duration(cr.maxTimeout)*time.Second) {
 			p.paymentRequired(w, r, cr, reasonReplay)
 			return
@@ -251,13 +251,15 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.next.ServeHTTP(w, r)
 			return
 		}
-		p.release(key)
+		if !sc.hold {
+			p.release(key)
+		}
 		return
 	}
 
 	sw := &settleWriter{ResponseWriter: w, sc: sc}
 	defer func() {
-		if !sw.settled {
+		if !sw.settled && !sc.hold {
 			p.release(key)
 		}
 	}()
@@ -294,6 +296,9 @@ type settleCtx struct {
 	r    *http.Request
 	cr   *rule
 	body []byte
+	// hold keeps the replay claim: the settlement outcome is unknown, so the
+	// transfer may still confirm and the same payment must not run again.
+	hold bool
 }
 
 // settleOrRespond settles and, on failure, writes the error response itself,
@@ -310,10 +315,12 @@ func (sc *settleCtx) settleOrRespond(w http.ResponseWriter, discard bool) ([]byt
 	}
 	if err != nil {
 		p.log.Error("facilitator settle failed", "error", err)
+		sc.hold = true
 		p.serverError(w, reasonUnexpectedSettle)
 		return nil, false
 	}
 	if !verdict.Success {
+		sc.hold = verdict.pending()
 		w.Header().Set(headerResponse, encodeBase64(raw))
 		p.paymentRequired(w, sc.r, sc.cr, verdict.reason("settlement_failed"))
 		return nil, false
