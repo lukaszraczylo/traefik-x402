@@ -148,3 +148,50 @@ func TestFacilitatorNonVerdictBodyIsAnError(t *testing.T) {
 		})
 	}
 }
+
+func TestFailedSettlementDropsUpstreamHeaders(t *testing.T) {
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Paid-Data", "secret")
+		w.Header().Set("Location", "/private")
+		_, _ = w.Write([]byte("hello"))
+	})
+	pre := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Outer", "kept")
+			next.ServeHTTP(w, r)
+		})
+	}
+	f := newFakeFacilitator(t)
+	f.settleResp = `{"success":false,"errorReason":"insufficient_funds"}`
+	p := newTestPlugin(t, baseConfig(f), up)
+	rec := do(pre(p), "GET", "http://api.test/premium/x", map[string]string{headerSignature: payHeader(t, usdcAccept())})
+	if rec.Code != 402 {
+		t.Fatalf("status %d", rec.Code)
+	}
+	for _, h := range []string{"X-Paid-Data", "Location"} {
+		if v := rec.Header().Get(h); v != "" {
+			t.Fatalf("upstream header %s=%q leaked to an unpaid response", h, v)
+		}
+	}
+	if rec.Header().Get("X-Outer") != "kept" {
+		t.Fatal("header set before the plugin was dropped")
+	}
+}
+
+func TestChallengeConversionDropsUpstreamHeaders(t *testing.T) {
+	f := newFakeFacilitator(t)
+	c := baseConfig(f)
+	c.ChallengeStatuses = []int{401}
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.WriteHeader(401)
+	})
+	p := newTestPlugin(t, c, up)
+	rec := do(p, "GET", "http://api.test/premium/x", nil)
+	if rec.Code != 402 {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if v := rec.Header().Get("WWW-Authenticate"); v != "" {
+		t.Fatalf("WWW-Authenticate=%q on a 402", v)
+	}
+}

@@ -187,7 +187,7 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if cr.challenge != nil {
 			// The upstream decides who needs to pay: it answers first, and a
 			// listed status turns into a payment request.
-			p.next.ServeHTTP(&challengeWriter{ResponseWriter: w, p: p, r: r, cr: cr}, r)
+			p.next.ServeHTTP(&challengeWriter{ResponseWriter: w, p: p, r: r, cr: cr, base: w.Header().Clone()}, r)
 			return
 		}
 		p.paymentRequired(w, r, cr, msgSignatureRequired)
@@ -257,6 +257,7 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	sc.base = w.Header().Clone()
 	sw := &settleWriter{ResponseWriter: w, sc: sc}
 	defer func() {
 		if !sw.settled && !sc.hold {
@@ -292,9 +293,11 @@ func (p *Plugin) release(key string) {
 
 // settleCtx carries what settlement needs once the upstream outcome is known.
 type settleCtx struct {
-	p    *Plugin
-	r    *http.Request
-	cr   *rule
+	p  *Plugin
+	r  *http.Request
+	cr *rule
+	// base is the response header set before the upstream ran (settle-after only).
+	base http.Header
 	body []byte
 	// hold keeps the replay claim: the settlement outcome is unknown, so the
 	// transfer may still confirm and the same payment must not run again.
@@ -310,7 +313,7 @@ func (sc *settleCtx) settleOrRespond(w http.ResponseWriter, discard bool) ([]byt
 	verdict, raw, err := p.fac.settle(context.Background(), sc.body)
 	if err != nil || !verdict.Success {
 		if discard {
-			dropEntityHeaders(w.Header())
+			resetHeaders(w.Header(), sc.base)
 		}
 	}
 	if err != nil {

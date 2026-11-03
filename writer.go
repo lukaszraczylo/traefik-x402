@@ -2,15 +2,14 @@ package traefikx402
 
 import "net/http"
 
-// staleEntityHeaders describe an upstream body that a failed settlement discards.
-var staleEntityHeaders = []string{
-	"Content-Length", "Content-Type", "Content-Encoding", "Content-Range",
-	"Etag", "Last-Modified", "Transfer-Encoding", "Set-Cookie", "Accept-Ranges",
-}
-
-func dropEntityHeaders(h http.Header) {
-	for _, k := range staleEntityHeaders {
-		h.Del(k)
+// resetHeaders returns h to the snapshot taken before the upstream ran, so a
+// response that replaces the upstream's carries none of its headers.
+func resetHeaders(h, base http.Header) {
+	for k := range h {
+		delete(h, k)
+	}
+	for k, v := range base {
+		h[k] = append([]string(nil), v...)
 	}
 }
 
@@ -97,6 +96,7 @@ type challengeWriter struct {
 	p           *Plugin
 	r           *http.Request
 	cr          *rule
+	base        http.Header
 	wroteHeader bool
 	converted   bool
 }
@@ -115,7 +115,7 @@ func (cw *challengeWriter) WriteHeader(code int) {
 		return
 	}
 	cw.converted = true
-	dropEntityHeaders(cw.Header())
+	resetHeaders(cw.Header(), cw.base)
 	cw.p.paymentRequired(cw.ResponseWriter, cw.r, cw.cr, msgSignatureRequired)
 }
 
