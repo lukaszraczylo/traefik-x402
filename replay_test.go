@@ -114,3 +114,37 @@ func TestFacilitator5xxJSONIsNotAVerdict(t *testing.T) {
 		t.Fatalf("verify 503: status %d", rec.Code)
 	}
 }
+
+func TestFacilitatorNonVerdictBodyIsAnError(t *testing.T) {
+	tests := []struct {
+		name, body string
+		code       int
+	}{
+		{"401 unauthorized", `{"error":"unauthorized"}`, 401},
+		{"429 rate limit", `{"error":"slow down"}`, 429},
+		{"200 without verdict", `{}`, 200},
+	}
+	for _, tc := range tests {
+		t.Run("verify/"+tc.name, func(t *testing.T) {
+			f := newFakeFacilitator(t)
+			f.verifyResp, f.verifyCode = tc.body, tc.code
+			p := newTestPlugin(t, baseConfig(f), okUpstream("ok"))
+			rec := do(p, "GET", "http://api.test/premium/x", map[string]string{headerSignature: payHeader(t, usdcAccept())})
+			if rec.Code != 500 {
+				t.Fatalf("status %d, want 500", rec.Code)
+			}
+			contains(t, rec.Body.String(), reasonUnexpectedVerify)
+		})
+		t.Run("settle/"+tc.name, func(t *testing.T) {
+			f := newFakeFacilitator(t)
+			f.settleResp, f.settleCode = tc.body, tc.code
+			p := newTestPlugin(t, baseConfig(f), okUpstream("ok"))
+			hdr := map[string]string{headerSignature: payHeader(t, usdcAccept())}
+			rec := do(p, "GET", "http://api.test/premium/x", hdr)
+			if rec.Code != 500 {
+				t.Fatalf("status %d, want 500", rec.Code)
+			}
+			contains(t, rec.Body.String(), reasonUnexpectedSettle)
+		})
+	}
+}

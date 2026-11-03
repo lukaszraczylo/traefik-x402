@@ -14,6 +14,9 @@ import (
 const (
 	facilitatorMaxIdleConns = 128
 	facilitatorIdleTimeout  = 90 * time.Second
+
+	fieldIsValid = "isValid"
+	fieldSuccess = "success"
 )
 
 // facilitator is a pooled HTTP client for a remote x402 facilitator.
@@ -99,6 +102,19 @@ func (f *facilitator) do(ctx context.Context, method, url string, body []byte, j
 	return data, nil
 }
 
+// decodeVerdict parses a verdict and requires the field that carries it, so an
+// error body such as {"error":"unauthorized"} is never read as isValid=false.
+func decodeVerdict(data []byte, field string, v *facilitatorVerdict) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if _, ok := fields[field]; !ok {
+		return fmt.Errorf("no %q field", field)
+	}
+	return json.Unmarshal(data, v)
+}
+
 // verify returns the facilitator verdict for a payment.
 func (f *facilitator) verify(ctx context.Context, body []byte) (*facilitatorVerdict, error) {
 	data, err := f.post(ctx, f.verifyURL, body)
@@ -106,7 +122,7 @@ func (f *facilitator) verify(ctx context.Context, body []byte) (*facilitatorVerd
 		return nil, err
 	}
 	var v facilitatorVerdict
-	if err := json.Unmarshal(data, &v); err != nil {
+	if err := decodeVerdict(data, fieldIsValid, &v); err != nil {
 		return nil, fmt.Errorf("facilitator /verify response: %w", err)
 	}
 	return &v, nil
@@ -120,7 +136,7 @@ func (f *facilitator) settle(ctx context.Context, body []byte) (*facilitatorVerd
 		return nil, nil, err
 	}
 	var v facilitatorVerdict
-	if err := json.Unmarshal(data, &v); err != nil {
+	if err := decodeVerdict(data, fieldSuccess, &v); err != nil {
 		return nil, nil, fmt.Errorf("facilitator /settle response: %w", err)
 	}
 	var compact bytes.Buffer
