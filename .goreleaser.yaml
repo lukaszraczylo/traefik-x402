@@ -10,6 +10,8 @@ archives:
     files:
       - "*.go"
       - go.mod
+      - go.sum
+      - vendor/**/*
       - .traefik.yml
       - LICENSE*
       - README*

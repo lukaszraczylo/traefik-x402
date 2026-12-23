@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 
 	"github.com/mitchellh/mapstructure"
@@ -73,6 +74,11 @@ func run() int {
 	dst := filepath.Join(gopath, "src", filepath.FromSlash(importPath))
 	must(os.MkdirAll(dst, 0o750))
 	copyPlugin(src, dst)
+	copyVendor(filepath.Join(src, "vendor"), filepath.Join(dst, "vendor"))
+	stampVersion(dst)
+	// Set before interp.New so the interpreter's env keeps the real Send from touching the network.
+	must(os.Setenv("DO_NOT_TRACK", "1"))
+	must(os.Setenv("OSS_TELEMETRY_DISABLED", "1"))
 
 	i := interp.New(interp.Options{GoPath: gopath, Env: os.Environ()})
 	must(i.Use(stdlib.Symbols))
@@ -328,6 +334,41 @@ func copyPlugin(src, dst string) {
 		must(err)
 		must(os.WriteFile(filepath.Join(dst, n), b, 0o600)) // #nosec G703 -- file name comes from the plugin directory listing
 	}
+}
+
+// copyVendor mirrors vendor/ so Yaegi resolves oss-telemetry the way Traefik does from the cloned plugin tree.
+func copyVendor(src, dst string) {
+	must(filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error { // #nosec G703 -- operator-supplied plugin directory
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o750)
+		}
+		b, err := os.ReadFile(path) // #nosec G304,G122 -- operator-supplied plugin directory
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, b, 0o600) // #nosec G703 -- target derives from the plugin directory walk
+	}))
+}
+
+var pluginVersionRe = regexp.MustCompile(`(pluginVersion\s*=\s*")[^"]*(")`)
+
+// stampVersion replaces the dev sentinel in the copy so New reaches the vendored telemetry call.
+func stampVersion(dst string) {
+	path := filepath.Join(dst, "version.go")
+	b, err := os.ReadFile(path) // #nosec G304 -- temp dir created by this tool
+	must(err)
+	if !pluginVersionRe.Match(b) {
+		must(fmt.Errorf("no pluginVersion constant in %s", path))
+	}
+	must(os.WriteFile(path, pluginVersionRe.ReplaceAll(b, []byte(`${1}9.9.9-yaegicheck${2}`)), 0o600)) // #nosec G703 -- temp dir created by this tool
 }
 
 func must(err error) {

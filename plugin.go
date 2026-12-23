@@ -39,6 +39,7 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 	if err != nil {
 		return nil, err
 	}
+	sendStartupTelemetry()
 	return p, nil
 }
 

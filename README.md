@@ -507,6 +507,12 @@ go test -tags live -run Live .   # strict start-up against x402.org (needs netwo
 The plugin follows the Yaegi rules from the Traefik catalog: no generic standard
 library functions, no `atomic.Pointer`, and no tail-call returns in `New`.
 
+## Telemetry
+
+On startup a release build sends one anonymous adoption ping per Traefik process: project name, version and timestamp. It runs in its own goroutine with a 2-second timeout and cannot block startup or requests. Source builds never send it.
+
+To opt out, set `DO_NOT_TRACK=1`, `OSS_TELEMETRY_DISABLED=1` or `TRAEFIK_X402_DISABLE_TELEMETRY=1` in the Traefik environment. See [oss-telemetry](https://github.com/lukaszraczylo/oss-telemetry#disabling-telemetry) for the wire format and source. The client is vendored in `vendor/`.
+
 ## Licence
 
 MIT.
