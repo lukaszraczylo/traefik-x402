@@ -4,4 +4,4 @@ package traefikx402
 const devPluginVersion = "0.0.0-dev"
 
 // pluginVersion is stamped at release time by workflow-prepare.sh. Yaegi cannot read build info, so the version lives in source.
-const pluginVersion = "0.0.0-dev"
+const pluginVersion = "0.4.1"
